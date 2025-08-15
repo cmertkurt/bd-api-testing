@@ -1,32 +1,48 @@
-stages:
-  - test
+stages: [test]
 
 hoppscotch_tests:
   stage: test
-  image: docker:27
-  services:
-    - docker:27-dind
+  image: node:20-alpine
   variables:
-    DOCKER_DRIVER: overlay2
-    # GitLab CI/CD > Variables'da tanımladıkların:
     HOPP_TOKEN: $HOPPSCOTCH_PAT
     HOPP_COLLECTION_ID: $HOPPSCOTCH_COLLECTION_ID
     HOPP_ENV_ID: $HOPPSCOTCH_ENV_ID
     HOPP_SERVER: $HOPPSCOTCH_SERVER
   script:
-    - echo "=== Build test image ==="
-    - docker build -t hopp-runner:ci .
-    - mkdir -p reports
-    - echo "=== Run Hoppscotch CLI tests ==="
-    - docker run --rm \
-        -e HOPP_TOKEN \
-        -e HOPP_COLLECTION_ID \
-        -e HOPP_ENV_ID \
-        -e HOPP_SERVER \
-        -v "$CI_PROJECT_DIR/reports:/work/reports" \
-        hopp-runner:ci
-    - echo "=== Done. Listing reports ==="
-    - ls -l reports || true
+    - |
+      set -e
+
+      echo "=== Setup ==="
+      node -v && npm -v
+      apk add --no-cache curl >/dev/null
+
+      echo "=== Connectivity check ==="
+      curl -sS -o /dev/null -w "Hoppscotch backend: HTTP %{http_code}\n" "$HOPP_SERVER/graphql" || true
+
+      echo "=== Hoppscotch CLI version (pinned) ==="
+      npx -y @hoppscotch/cli@0.23.3 -v
+
+      if [ -z "$HOPP_TOKEN" ]; then
+        echo "HOPP_TOKEN is EMPTY"; exit 1
+      else
+        echo "HOPP_TOKEN is set"
+      fi
+      echo "Server: $HOPP_SERVER"
+      echo "Collection: $HOPP_COLLECTION_ID"
+      echo "Env: $HOPP_ENV_ID"
+
+      mkdir -p reports
+
+      echo "=== Run tests ==="
+      npx -y @hoppscotch/cli@0.23.3 test "$HOPP_COLLECTION_ID" \
+        --env "$HOPP_ENV_ID" \
+        --token "$HOPP_TOKEN" \
+        --server "$HOPP_SERVER" \
+        --reporter-junit reports/hopp.xml
+
+      echo "=== After run ==="
+      ls -la reports || true
+      test -f reports/hopp.xml || (echo "ERROR: JUnit report not found"; exit 1)
   artifacts:
     when: always
     reports:
